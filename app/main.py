@@ -106,8 +106,13 @@ async def receive_webhook(
         for change in entry.get("changes", []):
             value = change.get("value", {})
             phone_id = (value.get("metadata") or {}).get("phone_number_id")
+            for st in value.get("statuses", []):  # delivery receipts for our own messages: sent / delivered / read / failed
+                err = (st.get("errors") or [{}])[0]
+                log.info("WhatsApp status %s for recipient ending %s%s", st.get("status"), str(st.get("recipient_id", ""))[-4:],
+                         f" (error {err.get('code')}: {err.get('title')})" if err else "")
             for msg in value.get("messages", []):
                 sender = msg.get("from", "")
+                _mark_seen(sender)
                 if not is_sender_allowed(sender, ALLOWLIST):
                     log.warning("denied WhatsApp sender ending %s", sender[-4:])
                     outcomes.append({"sender": sender, "status": "denied_not_allowlisted"})
@@ -137,6 +142,26 @@ async def receive_webhook(
                 outcomes.append({"sender": sender, "type": msg_type, **res})
 
     return {"ok": True, "processed": len(outcomes), "outcomes": outcomes}
+
+
+def _mark_seen(sender: str) -> None:
+    """Remember when each number last wrote (also denied ones): WhatsApp only allows free-form messages to a number
+    within 24 h of its last message, so a scheduler can switch to a template. Off unless INBOUND_SEEN_PATH is set."""
+    path = os.getenv("INBOUND_SEEN_PATH", "")
+    if not (path and sender):
+        return
+    import time
+    try:
+        try:
+            seen = json.load(open(path))
+        except (OSError, ValueError):
+            seen = {}
+        seen[sender.lstrip("+")] = int(time.time())
+        with open(path + ".tmp", "w") as f:
+            json.dump(seen, f)
+        os.replace(path + ".tmp", path)
+    except OSError as exc:
+        log.warning("could not record inbound time: %s", type(exc).__name__)
 
 
 def _reply(to: str, text: str, phone_id: str | None = None) -> bool:
