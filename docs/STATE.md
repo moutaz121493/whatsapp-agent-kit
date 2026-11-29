@@ -2,7 +2,7 @@
 Current facts only (no diary). Agents update this at the end of every task.
 
 ## Now
-- Running live; delivery receipts logged for the last 4 days (last commit 2026-11-27).
+- WhatsApp switched off on the Pi by the owner: no token in the live container, public webhook route removed, reminders container stopped. The container still serves the private Pi assistant page (/demo).
 
 ## In progress
 - Nothing.
