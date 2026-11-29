@@ -2,7 +2,7 @@
 Current facts only (no diary). Agents update this at the end of every task.
 
 ## Now
-- WhatsApp switched off on the Pi by the owner: no token in the live container, public webhook route removed, reminders container stopped. The container still serves the private Pi assistant page (/demo).
+- Running live on the Pi (wa.moutazm.com webhook). The separate prayer-reminder container is switched off by the owner.
 
 ## In progress
 - Nothing.
