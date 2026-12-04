@@ -6,7 +6,7 @@
 
 A secure, **ARM64-ready WhatsApp AI Agent template** with official **WhatsApp Cloud API** webhook verification (`X-Hub-Signature-256`), strict sender allowlisting, voice-note transcription intake, **Human-in-the-Loop (HITL)** approval gates (`YES <CODE>` / `NO <CODE>`), and a **built-in `/demo` web simulator** so you can test the entire flow locally in 30 seconds without Meta credentials.
 
-Connects seamlessly with [`pi-n8n-ai-stack`](https://github.com/moutaz121493/pi-n8n-ai-stack) and [`guarded-agent-template`](https://github.com/moutaz121493/guarded-agent-template).
+It runs 24/7 on a Raspberry Pi 5 in about **23 MB of RAM** (128 MB container limit). Works with [`pi-n8n-ai-stack`](https://github.com/moutaz121493/pi-n8n-ai-stack) and [`guarded-agent-template`](https://github.com/moutaz121493/guarded-agent-template).
 
 ## Architecture
 
