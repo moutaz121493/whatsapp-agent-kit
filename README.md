@@ -44,6 +44,25 @@ Open **`http://127.0.0.1:8082/demo`** in your browser to test:
 - `VOICE_REPLIES=1`: a voice note gets a **spoken answer** too (Orpheus TTS, English or Saudi Arabic voice chosen from the reply text, converted to an OGG/Opus voice note with `opusenc`); the text reply always goes first, so a TTS failure loses nothing. Measured on a Pi 5: voice question → spoken answer in ~2 s (English), ~4 s (longer Arabic answer).
   If a voice note can't be transcribed, the sender is told so instead of the agent guessing.
 
+## Customer mode (a business's WhatsApp assistant)
+
+`CUSTOMER_MODE=1` turns the kit into a public assistant for one business. The allowlist becomes the **staff** list (they
+keep the guarded admin agent); **everyone else is a customer**:
+
+- Answers come **only** from the business's own file (`BUSINESS_KB_PATH`, Markdown with `## ` sections — see
+  [`examples/business-clinic.md`](examples/business-clinic.md)), retrieved with BM25 plus light Arabic normalisation
+  (أإآ→ا, ة→ه, prefixes و/ب/ل/ال removed), then phrased by any OpenAI-compatible model in the customer's language.
+- **Hand-off:** if the answer is not in the file, or the customer wants a booking confirmed, a human, or medical/legal
+  advice, the assistant says the team will reply and sends `HANDOFF_TO` staff a message with the customer's number.
+- Customers never reach tools or approvals. Injection attempts are blocked before any model call ($0). Per-number limits
+  (`CUSTOMER_MAX_PER_HOUR` / `_PER_DAY`). No API key or API error → hand-off, never a guess.
+- Voice notes in, spoken reply out (`VOICE_REPLIES=1`), same as the admin path.
+- `GET /v1/usage?month=YYYY-MM` with `X-Admin-Token` → messages, customers, answered by assistant, handed off, blocked.
+
+Measured on a Raspberry Pi 5 with `openai/gpt-oss-120b` on Groq and the example clinic: 0.5–0.8 s per answer; prices,
+instalments, insurance and location answered from the file; implant price (not in the file), medicine advice and
+"talk to a human" handed off; Arabic injection attempt blocked in 0 s.
+
 ## Admin commands and job follow-up
 
 Each channel passes its name to the agent (`whatsapp`, `telegram`, `demo`), so the agent's `ADMIN_KEYWORD` gate applies to

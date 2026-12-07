@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,16 @@ DB_PATH = Path(os.getenv("HITL_DB_PATH", "/tmp/whatsapp-hitl.db"))
 VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "dev-verify-token")
 APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "dev-app-secret")
 ALLOWLIST = parse_allowlist(os.getenv("WHATSAPP_ALLOWLIST", "+491700000001"))
+
+# Customer mode (opt-in): the allowlist becomes the STAFF list; everyone else talks to the business assistant.
+CUSTOMER_MODE = os.getenv("CUSTOMER_MODE", "0") == "1"
+HANDOFF_TO = [n for n in (x.strip() for x in os.getenv("HANDOFF_TO", "").split(",")) if n]
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
+customer = None
+if CUSTOMER_MODE:
+    from .customer import CustomerAssistant, KnowledgeBase, Usage, handoff_note
+    customer = CustomerAssistant(KnowledgeBase(Path(os.getenv("BUSINESS_KB_PATH", "/data/business.md"))),
+                                 Usage(DB_PATH.parent / "customers.db"))
 
 hitl_store = HitlStore(DB_PATH)
 bridge = AgentBridge(hitl=hitl_store)
@@ -76,7 +87,30 @@ def healthz() -> dict[str, Any]:
         "agent_upstream": bridge.agent_url or "standalone-demo",
         "allowlist_count": len(ALLOWLIST),
         "telegram": bool(telegram_bot),
+        "customer_mode": CUSTOMER_MODE,
     }
+
+
+@app.get("/v1/usage")
+def usage(month: str | None = None, x_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+    """Monthly customer-mode numbers for the client report. Needs ADMIN_TOKEN; no message text or numbers returned."""
+    if not (customer and ADMIN_TOKEN and x_admin_token == ADMIN_TOKEN):
+        raise HTTPException(status_code=404)
+    if month and not re.fullmatch(r"\d{4}-\d{2}", month):
+        raise HTTPException(status_code=400, detail="month must be YYYY-MM")
+    return customer.usage.month(month)
+
+
+def _customer_turn(sender: str, text: str, voice: bool, phone_id: str | None) -> dict[str, Any]:
+    """Answer a customer from the business info; forward to staff when a human is needed."""
+    res = customer.answer(sender, text)
+    res["sent"] = _reply(sender, res["reply"], phone_id)
+    if voice and res["status"] in ("answered", "handoff"):
+        res["voice_sent"] = _voice_reply(sender, res["reply"], phone_id)
+    if res.get("handoff"):
+        res["staff_notified"] = sum(_reply(n, handoff_note(sender, text), phone_id) for n in HANDOFF_TO)
+    log.info("customer %s from sender ending %s", res["status"], sender[-4:])
+    return res
 
 
 @app.get("/webhook/whatsapp", response_class=PlainTextResponse)
@@ -113,7 +147,8 @@ async def receive_webhook(
             for msg in value.get("messages", []):
                 sender = msg.get("from", "")
                 _mark_seen(sender)
-                if not is_sender_allowed(sender, ALLOWLIST):
+                staff = is_sender_allowed(sender, ALLOWLIST)
+                if not staff and not customer:
                     log.warning("denied WhatsApp sender ending %s", sender[-4:])
                     outcomes.append({"sender": sender, "status": "denied_not_allowlisted"})
                     continue
@@ -132,6 +167,15 @@ async def receive_webhook(
                     text = tr["transcript"]
                 else:
                     text = msg.get("text", {}).get("body", "")
+
+                if not staff:
+                    if msg_type not in ("text", "audio"):
+                        text = ""
+                    if not text.strip():
+                        outcomes.append({"sender": sender, "type": msg_type, "status": "ignored_non_text"})
+                        continue
+                    outcomes.append({"sender": sender, "type": msg_type, **_customer_turn(sender, text, msg_type == "audio", phone_id)})
+                    continue
 
                 res = bridge.handle_text(sender=sender, text=text, channel="whatsapp")
                 res["sent"] = _reply(sender, res.get("reply", ""), phone_id)
@@ -212,7 +256,8 @@ def _voice_reply(to: str, text: str, phone_id: str | None = None) -> bool:
 @app.post("/demo/voice")
 def demo_voice(msg: DemoVoice) -> dict[str, Any]:
     """Real voice path for the simulator: an uploaded/recorded audio file -> speech-to-text -> agent."""
-    if not is_sender_allowed(msg.sender, ALLOWLIST):
+    is_staff = is_sender_allowed(msg.sender, ALLOWLIST)
+    if not is_staff and not customer:
         return {"status": "denied", "reply": f"Sender `{msg.sender}` is not in WHATSAPP_ALLOWLIST.", "cost_usd": 0.0}
     try:
         data = base64.b64decode(msg.audio_b64, validate=True)
@@ -224,7 +269,10 @@ def demo_voice(msg: DemoVoice) -> dict[str, Any]:
         tr = transcribe_audio_bytes(data, mime=mime, filename=f"voice.{ext}")
     except Exception as exc:
         return {"status": "stt_failed", "reply": f"Speech-to-text failed ({type(exc).__name__}). Is GROQ_API_KEY set?", "cost_usd": 0.0}
-    res = bridge.handle_text(sender=msg.sender, text=tr["transcript"], channel="demo")
+    if is_staff:
+        res = bridge.handle_text(sender=msg.sender, text=tr["transcript"], channel="demo")
+    else:  # customer mode: same answer a customer would get on WhatsApp (nothing is sent anywhere)
+        res = customer.answer(msg.sender, tr["transcript"])
     res["transcript"] = tr
     if VOICE_REPLIES and res.get("reply"):
         try:
@@ -237,6 +285,8 @@ def demo_voice(msg: DemoVoice) -> dict[str, Any]:
 
 @app.post("/demo/send")
 def demo_send(msg: DemoMessage) -> dict[str, Any]:
+    if customer and not is_sender_allowed(msg.sender, ALLOWLIST):
+        return customer.answer(msg.sender, msg.text)
     if not is_sender_allowed(msg.sender, ALLOWLIST):
         return {
             "status": "denied",
