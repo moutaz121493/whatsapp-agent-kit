@@ -2,7 +2,7 @@
 Current facts only (no diary). Agents update this at the end of every task.
 
 ## Now
-- Running live on the Pi (wa.moutazm.com webhook). The separate prayer-reminder container is switched off by the owner.
+- Running live on the Pi (wa.moutazm.com webhook).
 
 ## In progress
 - Customer mode (CUSTOMER_MODE=1, app/customer.py) built + tested 2026-12-07 (25 tests; real Groq run on the example clinic, 0.5–0.8 s). NOT enabled on the Pi's live bot (owner-only stays). Committed locally, not pushed.
